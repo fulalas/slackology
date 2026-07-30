@@ -68,7 +68,7 @@ calligra	https://github.com/KDE/calligra
 calligraplan	https://github.com/KDE/calligraplan
 cantor	https://github.com/KDE/cantor
 cargo-c	https://github.com/lu-zero/cargo-c
-ccache	https://github.com/doctest/doctest
+ccache	https://github.com/ccache/ccache
 ccid	https://ccid.apdu.fr/files
 cdrdao	https://github.com/cdrdao/cdrdao/
 cfitsio	https://heasarc.gsfc.nasa.gov/docs/software/fitsio/
@@ -126,7 +126,7 @@ editorconfig-core-c	https://github.com/editorconfig/editorconfig-core-c
 egl-wayland	https://github.com/NVIDIA/egl-wayland
 eglexternalplatform	https://github.com/NVIDIA/eglexternalplatform
 eigen	https://gitlab.com/libeigen/eigen
-elementary-xfce	http://optipng.sourceforge.net/
+elementary-xfce	https://github.com/shimmerproject/elementary-xfce
 elisa	https://github.com/KDE/elisa
 elogind	https://github.com/elogind/elogind
 emacspeak	https://github.com/tvraman/emacspeak
@@ -196,12 +196,12 @@ gjs	https://ftp.gnome.org/pub/GNOME/sources/gjs
 gkrellm	http://gkrellm.srcbox.net/releases
 glade	https://ftp.gnome.org/pub/GNOME/sources/glade
 glew	http://glew.sourceforge.net
-glibc	https://github.com/besser82/libxcrypt
+glibc	https://ftp.gnu.org/gnu/glibc/
 glu	ftp://ftp.freedesktop.org/pub/mesa/glu/
 gmime	https://github.com/jstedfast/gmime
 gmm	http://getfem.org/gmm/index.html
 gnu-efi	https://github.com/ncroxon/gnu-efi
-gnuchess	https://github.com/fbergo/eboard
+gnuchess	https://ftp.gnu.org/gnu/chess/
 gnupg2	https://gnupg.org/ftp/gcrypt/gnupg
 gnuplot	http://www.gnuplot.info
 googletest	https://github.com/google/googletest
@@ -586,7 +586,7 @@ libaio	http://releases.pagure.org/libaio
 libarchive	https://github.com/libarchive/libarchive
 libass	https://github.com/libass/libass
 libblockdev	https://github.com/storaged-project/libblockdev
-libbluray	https://code.videolan.org/videolan/libudfread
+libbluray	https://code.videolan.org/videolan/libbluray
 libburn	https://dev.lovelyhq.com/libburnia/libburn
 libbytesize	https://github.com/storaged-project/libbytesize
 libcaca	https://github.com/cacalabs/libcaca
@@ -886,7 +886,7 @@ plasma-workspace	https://github.com/KDE/plasma-workspace
 plasma-workspace-wallpapers	https://github.com/KDE/plasma-workspace-wallpapers
 plasma5support	https://github.com/KDE/plasma5support
 poke	ftp://ftp.gnu.org/pub/gnu/poke
-polkit-kde-agent	https://github.com/KDE/polkit-kde-agent-1
+polkit-kde-agent-1	https://github.com/KDE/polkit-kde-agent-1
 popt	ftp://ftp.rpm.org/pub/rpm/popt/releases
 postfix	ftp://ftp.porcupine.org/mirrors/postfix-release/official/
 potrace	https://potrace.sourceforge.net/
@@ -897,7 +897,7 @@ print-manager	https://github.com/KDE/print-manager
 prison	https://github.com/KDE/prison
 prison5	https://github.com/KDE/prison
 procmail	https://github.com/BuGlessRB/procmail
-procps-ng	https://gitlab.com/psmisc/psmisc
+procps-ng	https://gitlab.com/procps-ng/procps
 protobuf	https://github.com/google/protobuf
 pssh	https://github.com/lilydjwg/pssh
 pulseaudio	http://freedesktop.org/software/pulseaudio/releases/
@@ -1008,7 +1008,7 @@ rinutils	https://github.com/shlomif/rinutils
 rocs	https://github.com/KDE/rocs
 rpcsvc-proto	https://github.com/thkukuk/rpcsvc-proto
 rpm	http://ftp.rpm.org/releases
-rpm2tgz	https://gitweb.gentoo.org/proj/rpm2targz.git/plain/rpmoffset.c?id=9abf939441a6d38c512f8723d1c4e62a1f2af611
+rpm2tgz	https://gitweb.gentoo.org/proj/rpm2targz.git
 rttr	https://www.rttr.org/download
 rubygem-asciidoctor	https://rubygems.org/gems/asciidoctor
 rust	https://github.com/rust-lang/rust

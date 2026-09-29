@@ -13,12 +13,7 @@ scriptDir=$(cd "$scriptDir" && pwd) || die "cannot determine the script's own di
 
 fileListUrl="http://ftp.slackware.com/pub/slackware/slackware64-current/slackware64/FILE_LIST"
 packagesFile=""
-apiBase="https://repology.org/api/v1/project"
-bulkBase="https://repology.org/api/v1/projects"
-# The +URL has to be a real page so Repology can see who is calling, but it
-# cannot name this project: repology.org answers 403 to any user agent
-# containing the string "slackology" (verified -- swapping only that token in an
-# otherwise identical header flips 200 to 403). Hence the owner's profile.
+repologyHosts=(https://repology.org https://repology.amdmi3.ru)
 userAgent="SlackwareBot/1.0 (+https://github.com/fulalas; personal use script)"
 jobs=""
 apiConcurrency="3"
@@ -33,8 +28,6 @@ fi
 cacheEntriesDir="$cacheDir/entries"
 cacheTtl=$((24 * 3600))
 cacheSchema=4
-# Last line of every cache entry, so a half-written one is never mistaken for
-# a complete one.
 cacheEnd="end"
 useCache=true
 clearCache=false
@@ -51,11 +44,6 @@ for candidate in "${pkgDbCandidates[@]}"; do
 done
 sourceDir="$scriptDir/source"
 
-# Separator for every internal record (worker token, result row, build token).
-# Must be a character that cannot appear in a package name, version, status or
-# URL, and must not be whitespace -- bash's read collapses runs of whitespace
-# separators, which would silently shift the columns of a record whose version
-# field is empty.
 fieldSep='@'
 
 reset=$'\033[0m'
@@ -68,22 +56,13 @@ brown=$'\033[1;33m'
 
 tagWidth=12
 
-# Packages are handed to the parallel workers in batches, so one bash start-up
-# is amortized over several packages. The cap keeps batches small enough that
-# every worker gets one -- a batch size larger than total/jobs would leave the
-# run single-threaded and make -r/-d meaningless.
 batchSizeMax=32
 
-# Below this many uncached packages, per-package lookups are cheaper than
-# paging through Repology's bulk listing.
 bulkThreshold=200
 
-# One row per status: name | colour | summary wording. Everything that consumes
-# a status -- the colour of its line and the summary counters -- reads this
-# table, so a new status cannot silently vanish from the report. Rows sharing a
-# wording are summed into one summary figure.
 statusRows=(
 	"outdated|$red|outdated"
+	"legacy|$cyan|on an older branch"
 	"uptodate|$green|up to date"
 	"newer|$yellow|ahead of tracker"
 	"norelease|$yellow|without upstream release"
@@ -92,15 +71,12 @@ statusRows=(
 	"failed|$red|with a failed lookup"
 )
 
-# Every outgoing request goes through here so the flags -- and above all the
-# user agent Repology requires -- are declared exactly once.
 httpGet() {
 	local timeout="$1"
 	shift
 	curl -fsSL --compressed --max-time "$timeout" -A "$userAgent" "$@"
 }
 
-# Fetch a JSON document and pull a single value out of it.
 jsonField() {
 	httpGet 30 "$1" 2>/dev/null | jq -r "$2" 2>/dev/null | head -n1
 }
@@ -109,19 +85,13 @@ printStatus() {
 	printf '  %s%-*s%s %s\n' "$1" "$tagWidth" "[$2]" "$reset" "$3"
 }
 
-# Read one line of stdin into each named variable. A variable with no line left
-# to read is left empty; a value that was read is never discarded, even when the
-# final line has no line break.
 readLines() {
 	local __name
 	for __name in "$@"; do
-		# shellcheck disable=SC2229 # indirect assignment is the point
 		IFS= read -r "$__name" || :
 	done
 }
 
-# Slackware and Repology disagree on case and on _ vs -; both sides of the
-# name map have to be folded the same way, so the rule lives here only.
 normalizeName() {
 	local __value="${2,,}"
 	printf -v "$1" '%s' "${__value//_/-}"
@@ -130,8 +100,6 @@ normalizeName() {
 normalizeVersion() {
 	local __value="${2//[_-]/.}"
 	__value="${__value,,}"
-	# Slackware spells patchlevels 5.3.015 where Repology spells them 5.3.p15
-	# or 8.3p003; fold both spellings to the same shape.
 	if [[ $__value == *p[0-9]* ]]; then
 		local __head="${__value%%p[0-9]*}"
 		__value="${__head%.}.${__value#"$__head"p}"
@@ -139,10 +107,6 @@ normalizeVersion() {
 	printf -v "$1" '%s' "$__value"
 }
 
-# Order two normalized versions: sets the named variable to -1, 0 or 1 for
-# a<b, a==b, a>b. Components are compared numerically when both are numeric, so
-# 5.2.037 equals 5.2.37 and 3.0 equals 3.0.0, and a component carrying a letter
-# suffix (a pre-release such as rc1) sorts below the bare number.
 versionCompare() {
 	local __out="$1"
 	local -a fa fb
@@ -178,7 +142,6 @@ versionCompare() {
 	printf -v "$__out" '%d' "$result"
 }
 
-# Decimal seconds -> whole microseconds, for integer rate-limit arithmetic.
 toMicros() {
 	local __whole="${2%%.*}" __frac=""
 	[ "$__whole" = "$2" ] || __frac="${2#*.}"
@@ -199,8 +162,6 @@ urlHost() {
 	printf -v "$1" '%s' "${__host,,}"
 }
 
-# Quote the characters a package name may contain that would otherwise act as
-# regex operators.
 reEscape() {
 	local __value="$2" __out="" __i __c
 	for ((__i = 0; __i < ${#__value}; __i++)); do
@@ -221,8 +182,6 @@ requirePositiveInt() {
 	[[ "$1" =~ ^[1-9][0-9]*$ ]] || die "$2 must be a positive integer."
 }
 
-# Optional data file: use it if given, auto-detect a sibling default if not,
-# and treat an explicit empty value as "disabled".
 resolveOptionalFile() {
 	local -n __path="$1"
 	if [[ ! -v $1 ]]; then
@@ -273,13 +232,14 @@ package name exactly. If a file named upstreamLinks.tsv sits next to this
 script it is used automatically; override with -U/--upstream-file, disable
 with -U ''.
 
-Package names are translated to Repology's project names before querying.
-Case and _/- differences are normalized automatically, so the map file
-(lines: "slackware_name repology_name") only needs genuine renames -- e.g.
-Slackware's mozilla-firefox is Repology's firefox. If a file named
-repologyNames.map sits next to this script it is used automatically;
-override with -R/--repology-map, disable with -R '' (normalization still
-applies). Names with no map entry are queried in normalized form.
+Repology already links each Slackware package to its project, so packages
+are looked up by their Slackware name. The map file (lines: "slackware_name
+repology_name") only overrides links Repology gets wrong -- e.g. Slackware's
+cairo sits in cairo-unclassified, which tracks no upstream release. If a file
+named repologyNames.map sits next to this script it is used automatically;
+override with -R/--repology-map, disable with -R ''. Packages Repology doesn't
+know under the Slackware repository are queried by their name, lowercased
+with _ turned into -.
 
 Options:
   -u, --url URL              FILE_LIST URL to parse for the package universe
@@ -302,8 +262,8 @@ Options:
   -U, --upstream-file PATH   TSV of package<TAB>upstream_url used by --build
                              to fetch sources (default: auto-detect
                              upstreamLinks.tsv beside the script; '' disables)
-  -R, --repology-map PATH    Map of "slackware_name repology_name" used to
-                             translate names before the Repology query
+  -R, --repology-map PATH    Map of "slackware_name repology_name" that
+                             overrides Repology's own package links
                              (default: auto-detect repologyNames.map; '' off)
   -c, --clear-cache          Delete all cached Repology lookups, then run
   -h, --help                 Show this help
@@ -473,19 +433,14 @@ if [ "$clearCache" = true ]; then
 	echo "Cache cleared."
 fi
 mkdir -p "$cacheEntriesDir" || die "cannot create cache directory $cacheEntriesDir"
-# The rate limiter needs these; failing to open one mid-run would silently kill
-# a whole batch of packages, so prove they are writable up front.
 for ((slot = 0; slot < apiConcurrency; slot++)); do
 	: >>"$cacheDir/api-lock-$slot" || die "cannot write rate-limit lock $cacheDir/api-lock-$slot"
 done
 
-# -p/--package is matched through the same normalization as everything else, so
-# -p cython finds Cython and -p mozilla_firefox finds mozilla-firefox.
 if [ ${#onlyPackages[@]} -gt 0 ]; then
 	declare -A actualName
 	for pkgName in "${repoNames[@]}"; do
 		normalizeName normName "$pkgName"
-		# shellcheck disable=SC2154 # normalizeName assigns normName by name
 		actualName["$normName"]="$pkgName"
 	done
 	filtered=()
@@ -503,29 +458,17 @@ if [ ${#onlyPackages[@]} -gt 0 ]; then
 	repoNames=("${filtered[@]}")
 fi
 
-toProcess=()
-for pkgName in "${repoNames[@]}"; do
-	normalizeName normName "$pkgName"
-	toProcess+=("${pkgName}${fieldSep}${repoVersion[$pkgName]}${fieldSep}${repologyNameMap[$normName]:-$normName}")
-done
-
 total=${#repoNames[@]}
 runStartTs=$EPOCHSECONDS
 batchSize=$(((total + jobs - 1) / jobs))
 [ "$batchSize" -ge 1 ] || batchSize=1
 [ "$batchSize" -le "$batchSizeMax" ] || batchSize="$batchSizeMax"
 
-# The answer depends only on the project and the packaged version, so packages
-# that share both (the nine gcc-* packages, the kernel-* packages, ...) share
-# one cache entry and one request.
 cacheFileOf() {
 	local __key="${3}${fieldSep}${2}"
 	printf -v "$1" '%s' "$cacheEntriesDir/${__key//[!A-Za-z0-9._+@-]/_}"
 }
 
-# Reads a cache entry into the caller's newest/tracked/slackStatus. Succeeds
-# only for a complete, fresh entry. -n/--no-cache discards entries from earlier
-# runs but keeps the ones this run's own bulk prefetch just wrote.
 readCacheEntry() {
 	local file="$1" schema ts sentinel
 	[ -f "$file" ] || return 1
@@ -547,13 +490,63 @@ writeCacheEntry() {
 	return 1
 }
 
+readLinkEntry() {
+	local __file newest tracked slackStatus
+	cacheFileOf __file link "${fieldSep}$2"
+	readCacheEntry "$__file" || return 1
+	printf -v "$1" '%s' "$newest"
+}
+
+writeLinkEntry() {
+	local file
+	cacheFileOf file link "${fieldSep}$1"
+	writeCacheEntry "$file" "$2" "" "" ||
+		echo "Warning: cannot write cache entry $file" >&2
+}
+
+pickProject() {
+	if [[ -n $3 && $3 != *-unclassified ]]; then
+		printf -v "$1" '%s' "$3"
+	else
+		normalizeName "$1" "$2"
+	fi
+}
+
+toProcess=()
+pending=()
+for pkgName in "${repoNames[@]}"; do
+	normalizeName normName "$pkgName"
+	project="${repologyNameMap[$normName]:-}"
+	[ -n "$project" ] || readLinkEntry project "$pkgName" || :
+	toProcess+=("${pkgName}${fieldSep}${repoVersion[$pkgName]}${fieldSep}${project}")
+	if [ -n "$project" ]; then
+		cacheFileOf cacheFile "${repoVersion[$pkgName]}" "$project"
+		readCacheEntry "$cacheFile" && continue
+	fi
+	pending+=("$((${#toProcess[@]} - 1))")
+done
+
+repologyHost="${repologyHosts[0]}"
+if [ ${#pending[@]} -gt 0 ]; then
+	for host in "${repologyHosts[@]}"; do
+		if httpGet 15 --connect-timeout 5 -o /dev/null "$host/api/v1/project/bash" 2>/dev/null; then
+			repologyHost="$host"
+			break
+		fi
+	done
+fi
+
 echo -e "${bold}${cyan}Upstream package version checker${reset}"
 if [ "$installedOnly" = true ]; then
 	echo "Package source: installed packages in $pkgDbDir ($total unique packages)"
 else
 	echo "Repo listing:   $packagesFile ($total unique packages)"
 fi
-echo "Upstream data source: https://repology.org (API)"
+if [ ${#pending[@]} -gt 0 ]; then
+	echo "Upstream data source: $repologyHost (API)"
+else
+	echo "Upstream data source: cache (no requests needed)"
+fi
 if [ -n "$upstreamFile" ]; then
 	echo "Upstream links: $upstreamFile"
 fi
@@ -568,75 +561,71 @@ else
 fi
 echo
 
-# Repology can return every project of a repository at once, 200 per page. For
-# a whole-repository run that is a handful of requests instead of one per
-# package, so prefetch into the cache and let the per-package path handle
-# whatever the bulk listing doesn't cover.
 prefetchProjects() {
 	local repo="$1"
-	local -A tokensOfProject=()
-	local token pkgName pkgVersion repoName cacheFile uncached=0
 
-	for token in "${toProcess[@]}"; do
-		IFS="$fieldSep" read -r pkgName pkgVersion repoName <<<"$token"
-		cacheFileOf cacheFile "$pkgVersion" "$repoName"
-		local newest="" tracked="" slackStatus=""
-		readCacheEntry "$cacheFile" && continue
-		tokensOfProject["$repoName"]+="$pkgVersion"$'\n'
-		uncached=$((uncached + 1))
-	done
+	echo "Prefetching $repo project data from Repology (about $((${#pending[@]} / 200 + 1)) pages)..."
 
-	[ "$uncached" -gt "$bulkThreshold" ] || return 0
-
-	echo "Prefetching $repo project data from Repology (about $((uncached / 200 + 1)) pages)..."
-
-	local cursor="" page=0 keys project newest tracked pairs pending version status
+	local -A rowOf=() projectOfBin=()
+	local cursor="" page=0 keys project newest tracked pairs binNames bin bins
 	while [ "$page" -lt 40 ]; do
 		page=$((page + 1))
 		keys=0
-		while IFS="$fieldSep" read -r project newest tracked pairs || [ -n "$project" ]; do
+		while IFS="$fieldSep" read -r project newest tracked pairs binNames || [ -n "$project" ]; do
 			[ -n "$project" ] || continue
 			keys=$((keys + 1))
 			cursor="$project"
-			pending="${tokensOfProject[$project]:-}"
-			[ -n "$pending" ] || continue
-			while IFS= read -r version || [ -n "$version" ]; do
-				[ -n "$version" ] || continue
-				status=""
-				local haystack=",$pairs," rest
-				rest="${haystack#*",$version:"}"
-				[ "$rest" = "$haystack" ] || status="${rest%%,*}"
-				cacheFileOf cacheFile "$version" "$project"
-				writeCacheEntry "$cacheFile" "$newest" "$tracked" "$status" ||
-					echo "Warning: cannot write cache entry $cacheFile" >&2
-			done <<<"$pending"
-		done < <(httpGet 120 "$bulkBase/${cursor:+$cursor/}?inrepo=$repo" 2>/dev/null |
-			jq -r '
+			rowOf["$project"]="$newest$fieldSep$tracked$fieldSep$pairs"
+			IFS=',' read -r -a bins <<<"$binNames"
+			for bin in "${bins[@]}"; do
+				projectOfBin["$bin"]="$project"
+			done
+		done < <(httpGet 120 "$repologyHost/api/v1/projects/${cursor:+$cursor/}?inrepo=$repo" 2>/dev/null |
+			jq -r --arg repo "$repo" '
 				to_entries[] |
 				[
 					.key,
 					([.value[] | select(.status == "newest")][0].version // ""),
 					(if (.value | length) > 0 then "yes" else "no" end),
 					([.value[] | select(.repo | startswith("slackware")) |
-						"\(.version):\(.status)"] | join(","))
+						"\(.version):\(.status)"] | join(",")),
+					([.value[] | select(.repo == $repo) | .binname // empty] | unique | join(","))
 				] | join("'"$fieldSep"'")' 2>/dev/null)
 		[ "$keys" -gt 0 ] || break
 		[ "$keys" -ge 200 ] || break
 		sleep "$delay"
 	done
+
+	local i pkgName pkgVersion repoName cacheFile row status haystack rest
+	for i in "${pending[@]}"; do
+		IFS="$fieldSep" read -r pkgName pkgVersion repoName <<<"${toProcess[$i]}"
+		if [ -z "$repoName" ]; then
+			[ -n "${projectOfBin[$pkgName]:-}" ] || continue
+			pickProject repoName "$pkgName" "${projectOfBin[$pkgName]}"
+			writeLinkEntry "$pkgName" "$repoName"
+			toProcess[i]+="$repoName"
+		fi
+		row="${rowOf[$repoName]:-}"
+		[ -n "$row" ] || continue
+		IFS="$fieldSep" read -r newest tracked pairs <<<"$row"
+		status=""
+		haystack=",$pairs,"
+		rest="${haystack#*",$pkgVersion:"}"
+		[ "$rest" = "$haystack" ] || status="${rest%%,*}"
+		cacheFileOf cacheFile "$pkgVersion" "$repoName"
+		writeCacheEntry "$cacheFile" "$newest" "$tracked" "$status" ||
+			echo "Warning: cannot write cache entry $cacheFile" >&2
+	done
 }
 
-if [ "$total" -gt "$bulkThreshold" ]; then
-	bulkRepo=""
-	if [[ $installedOnly = false && $fileListUrl =~ /(slackware(64|arm)?-[A-Za-z0-9.]+)/ ]]; then
-		bulkRepo="${BASH_REMATCH[1]//[-.]/_}"
-	fi
-	prefetchProjects "${bulkRepo:-slackware64_current}"
+lookupRepo="slackware64_current"
+if [[ $installedOnly = false && $fileListUrl =~ /(slackware(64|arm)?-[A-Za-z0-9.]+)/ ]]; then
+	lookupRepo="${BASH_REMATCH[1]//[-.]/_}"
+fi
+if [ "${#pending[@]}" -gt "$bulkThreshold" ]; then
+	prefetchProjects "$lookupRepo"
 fi
 
-# Live API calls are spread over $apiConcurrency slots, each of which allows one
-# request per --delay. A worker takes whichever slot is free rather than a
-# random one, so no slot idles while another has a queue.
 apiLockFd=-1
 apiSlot=0
 
@@ -663,8 +652,6 @@ releaseApiSlot() {
 	apiLockFd=-1
 }
 
-# Wait out only the time still owed on this slot since its previous request, so
-# a slot is occupied for max(delay, request) rather than delay + request.
 awaitApiSlot() {
 	local stampFile="$cacheDir/api-last-$apiSlot" lastUs=0 nowUs waitUs
 	[ -f "$stampFile" ] && read -r lastUs <"$stampFile"
@@ -678,13 +665,9 @@ awaitApiSlot() {
 	printf '%s\n' "$nowUs" >"$stampFile" 2>/dev/null || :
 }
 
-# Platform-specific artifacts that sit next to the real source archive.
 binaryArtifactRe='win32|win64|windows|macos|darwin|solaris|android|\.exe'
-# Unanchored on purpose: it is matched against filenames embedded in an HTML
-# listing, where a trailing $ would never match. Anchor it at the use site.
 archiveExtRe='\.(tar\.(gz|bz2|xz|lz|zst)|tgz|tbz2?|txz|zip)'
 
-# Strip "<pkg>-" and the archive extension from a candidate filename.
 archiveVersion() {
 	local __file="$2" __pkgLen="$3" __value
 	__value="${__file%.tar.*}"
@@ -692,9 +675,6 @@ archiveVersion() {
 	printf -v "$1" '%s' "${__value:__pkgLen+1}"
 }
 
-# Pick, out of an HTML or FTP directory listing, the archive that belongs to
-# this package AND carries the wanted version. Anchoring on both is what stops
-# a shared directory handing back another project's (or a Windows) tarball.
 pickArchive() {
 	local __out="$1" listing="$2" pkg="$3" want="$4"
 	local pkgRe cand candVer best=""
@@ -706,7 +686,6 @@ pickArchive() {
 		archiveVersion candVer "$cand" "${#pkg}"
 		normalizeVersion candVer "$candVer"
 		[ "$candVer" = "$want" ] || continue
-		# a real source tarball beats a zip of the same version
 		if [ -z "$best" ] || { [[ $best != *.tar.* ]] && [[ $cand == *.tar.* ]]; }; then
 			best="$cand"
 		fi
@@ -715,9 +694,6 @@ pickArchive() {
 	printf -v "$__out" '%s' "$best"
 }
 
-# Releases often live one level down, in a directory named after the version
-# series (archive.xfce.org/.../4.20/, download.gnome.org/sources/x/2025/) or
-# after the release itself (ftp.gnu.org/gnu/gcc/gcc-15.2.0/).
 pickVersionDir() {
 	local __out="$1" listing="$2" pkg="$3" want="$4"
 	local pkgRe dir series best=""
@@ -740,15 +716,10 @@ pickVersionDir() {
 
 listingUrlOf() {
 	local __url="$2"
-	# Only append a slash when the last path segment looks like a directory --
-	# doing it unconditionally turns every download-page URL into a 404.
 	[[ ${__url##*/} == *.* ]] || __url="${__url%/}/"
 	printf -v "$1" '%s' "$__url"
 }
 
-# Fetch the release tag matching the wanted version and pack it as a source
-# tarball, which is what a SlackBuild expects to find. A development snapshot
-# is never substituted for a release.
 fetchGit() {
 	local url="$1" dest="$2" pkg="$3" want="$4"
 	url="${url%/}"
@@ -845,7 +816,6 @@ fetchFromDir() {
 	fetchTarball "${listingUrl%/}/$file" "$dest"
 }
 
-# Ordered url/host pattern -> handler; first match wins.
 fetchInto() {
 	local url="$1" dest="$2" pkg="$3" want="$4"
 	local host
@@ -874,8 +844,6 @@ fetchInto() {
 	tmp=$(mktemp -d "$resultsDir/fetch.XXXXXX") || return 1
 	if artifact=$("$handler" "$url" "$tmp" "$pkg" "$want") &&
 		[ -n "$artifact" ] && [ -s "$tmp/$artifact" ]; then
-		# Drop this package's older source archives so the SlackBuild's version
-		# glob resolves to the release we just fetched.
 		local old
 		for old in "$dest/$pkg"-[0-9]*; do
 			[ -f "$old" ] || continue
@@ -952,17 +920,42 @@ processOne() {
 	local token="$1"
 	local pkgName pkgVersion repoName
 	IFS="$fieldSep" read -r pkgName pkgVersion repoName <<<"$token"
-	local cacheEntryFile
-	cacheFileOf cacheEntryFile "$pkgVersion" "$repoName"
+	local cacheEntryFile=""
+	[ -z "$repoName" ] || cacheFileOf cacheEntryFile "$pkgVersion" "$repoName"
 	local newest="" tracked="" slackStatus="" status=""
 
-	if ! readCacheEntry "$cacheEntryFile"; then
-		local response="" httpCode="" curlRc=1 apiShape=""
+	if [ -z "$cacheEntryFile" ] || ! readCacheEntry "$cacheEntryFile"; then
+		local response="" httpCode="" link="" curlRc=1 apiShape=""
 		newest="" tracked="" slackStatus=""
 		if acquireApiSlot; then
 			awaitApiSlot
-			response=$(httpGet 15 -w '\n%{http_code}' "$apiBase/$repoName" 2>/dev/null)
-			curlRc=$?
+			if [ -z "$repoName" ]; then
+				link=$(httpGet 15 --no-location -o /dev/null -w '%{http_code} %{redirect_url}' --get \
+					"$repologyHost/tools/project-by" --data-urlencode "repo=$lookupRepo" \
+					--data-urlencode "name_type=binname" --data-urlencode "target_page=api_v1_project" \
+					--data-urlencode "name=$pkgName" 2>/dev/null)
+				case "$link" in
+				3??" "?*)
+					urlBasename link "${link#* }"
+					printf -v link '%b' "${link//%/\\x}"
+					pickProject repoName "$pkgName" "$link"
+					writeLinkEntry "$pkgName" "$repoName"
+					;;
+				404" "*)
+					pickProject repoName "$pkgName" ""
+					writeLinkEntry "$pkgName" "$repoName"
+					;;
+				200" "*) pickProject repoName "$pkgName" "" ;;
+				esac
+				if [ -n "$repoName" ]; then
+					cacheFileOf cacheEntryFile "$pkgVersion" "$repoName"
+					sleep "$delay"
+				fi
+			fi
+			if [ -n "$repoName" ]; then
+				response=$(httpGet 15 -w '\n%{http_code}' "$repologyHost/api/v1/project/$repoName" 2>/dev/null)
+				curlRc=$?
+			fi
 			releaseApiSlot
 		fi
 		httpCode="${response##*$'\n'}"
@@ -987,14 +980,12 @@ processOne() {
 	fi
 
 	if [ -z "$status" ]; then
-		# Trust Repology's own verdict for our exact package version when it
-		# has one (and, for outdated, a release to point at); fall back to
-		# comparing version strings ourselves otherwise.
 		case "$slackStatus" in
 		newest) status="uptodate" ;;
 		devel) status="newer" ;;
 		ignored | rolling | untrusted | incorrect | noscheme) status="snapshot" ;;
-		outdated | legacy) [ -n "$newest" ] && status="outdated" ;;
+		legacy) status="legacy" ;;
+		outdated) [ -n "$newest" ] && status="outdated" ;;
 		esac
 	fi
 	if [ -z "$status" ]; then
@@ -1016,8 +1007,6 @@ processOne() {
 	fi
 	[ -n "$newest" ] || newest="-"
 
-	# One short line per package, appended atomically; the parent tallies the
-	# summary and derives the build queue from this single file.
 	printf '%s%s%s%s%s%s%s\n' \
 		"$status" "$fieldSep" "$pkgName" "$fieldSep" "$pkgVersion" "$fieldSep" "$newest" >>"$resultsFile"
 
@@ -1035,10 +1024,10 @@ for row in "${statusRows[@]}"; do
 	statusColors+="$rowName=$rowColor|"
 done
 
-# Everything the parallel workers touch, declared in one place.
 export -f processOne acquireApiSlot releaseApiSlot awaitApiSlot printStatus readLines \
-	normalizeVersion versionCompare statusColorOf cacheFileOf readCacheEntry writeCacheEntry httpGet
-export apiBase userAgent delay delayUs useCache cacheTtl cacheSchema cacheEnd cacheDir cacheEntriesDir
+	normalizeVersion normalizeName versionCompare statusColorOf cacheFileOf readCacheEntry writeCacheEntry httpGet \
+	writeLinkEntry pickProject urlBasename
+export repologyHost lookupRepo userAgent delay delayUs useCache cacheTtl cacheSchema cacheEnd cacheDir cacheEntriesDir
 export apiConcurrency apiLockFd apiSlot runStartTs resultsFile fieldSep tagWidth reset yellow statusColors
 
 printf '%s\n' "${toProcess[@]}" |
@@ -1081,8 +1070,6 @@ if [ ${#buildTokens[@]} -gt 0 ]; then
 	done
 fi
 
-# Every status in the table contributes to exactly one summary figure, so the
-# figures always account for every package that produced a result.
 summaryLabels=()
 declare -A labelCount labelColor
 accounted=0
